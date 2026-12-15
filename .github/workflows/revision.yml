@@ -1,0 +1,58 @@
+# Revisión automática del visor SAI Choapa (spec 008 de la Plataforma Geoespacial).
+# Seguridad: acciones fijadas por commit SHA; Trivy como binario con SHA-256 verificado (no trivy-action);
+# permisos de solo lectura; sin secretos ni publicación.
+name: Revisión del visor
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 10 * * 1"   # lunes 07:00 en Chile (10:00 UTC)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: revision-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secretos:
+    name: Secretos (Trivy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TRIVY_VERSION: "0.77.0"
+      TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Descargar Trivy y verificar su hash
+        run: |
+          archivo="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archivo" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archivo"
+          echo "${TRIVY_SHA256}  $RUNNER_TEMP/$archivo" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$archivo" -C "$RUNNER_TEMP" trivy
+      - name: Buscar secretos
+        run: |
+          "$RUNNER_TEMP/trivy" fs --scanners secret --exit-code 1 --no-progress --skip-dirs .git .
+
+  visor:
+    name: Visor en navegador (Playwright)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Instalar Playwright (versión fija)
+        run: |
+          python -m pip install --disable-pip-version-check playwright==1.65.3
+          python -m playwright install --with-deps chromium
+      - name: Probar el visor
+        run: python .github/pruebas/prueba_visor_ci.py index.html
